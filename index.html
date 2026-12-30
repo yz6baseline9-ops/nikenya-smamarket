@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>黒崎市場 駐車場リアルタイム誘導ダッシュボード（プロトタイプ）</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --free: #22c55e;       /* 空き */
+      --leaving: #f59e0b;    /* まもなく空く（出庫予兆） */
+      --reserved: #38bdf8;   /* 案内中（仮押さえ） */
+      --occupied: #475569;   /* 満車 */
+      --alert: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Kaku Gothic ProN", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 16px;
+      line-height: 1.5;
+    }
+    .container { max-width: 1100px; margin: 0 auto; }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 16px;
+    }
+    header h1 { font-size: 1.25rem; font-weight: 700; }
+    header .sub { font-size: 0.85rem; color: var(--muted); }
+    .badge {
+      display: inline-block;
+      background: #0ea5e922;
+      color: #38bdf8;
+      border: 1px solid #38bdf855;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+    }
+
+    /* 上部サマリー */
+    .summary-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+    }
+    .card-title { font-size: 0.85rem; color: var(--muted); margin-bottom: 6px; display: flex; justify-content: space-between; }
+    .card-num { font-size: 1.8rem; font-weight: 800; }
+    .card-num span { font-size: 0.9rem; font-weight: 500; color: var(--muted); }
+    .status-ok { color: var(--free); }
+    .status-warn { color: var(--leaving); }
+    .status-full { color: var(--alert); }
+
+    /* 案内指示パネル（入場順振り分け） */
+    .control-bar {
+      background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+      border: 1px solid #38bdf855;
+      border-radius: 12px;
+      padding: 14px 16px;
+      margin-bottom: 16px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    .guide-text { font-size: 1rem; font-weight: 600; }
+    .guide-text .highlight { color: #38bdf8; font-size: 1.15rem; }
+    .btn-group { display: flex; gap: 8px; flex-wrap: wrap; }
+    button {
+      background: #0284c7;
+      color: #fff;
+      border: none;
+      padding: 9px 14px;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 0.88rem;
+      cursor: pointer;
+      transition: opacity 0.15s;
+    }
+    button:hover { opacity: 0.9; }
+    button.secondary { background: #334155; }
+    button.danger { background: #b91c1c; }
+
+    /* 凡例 */
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin-bottom: 12px;
+    }
+    .legend-item { display: flex; align-items: center; gap: 6px; }
+    .dot { width: 12px; height: 12px; border-radius: 3px; }
+
+    /* 駐車場マップ */
+    .lots-grid {
+      display: grid;
+      grid-template-columns: 1.35fr 1fr;
+      gap: 14px;
+    }
+    @media (max-width: 780px) { .lots-grid { grid-template-columns: 1fr; } }
+    .lot-panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+    }
+    .lot-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+    .lot-header h2 { font-size: 1rem; }
+    .lot-meta { font-size: 0.78rem; color: var(--muted); }
+    .spots {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(66px, 1fr));
+      gap: 8px;
+    }
+    .spot {
+      aspect-ratio: 1 / 1.15;
+      border-radius: 8px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      font-size: 0.75rem;
+      font-weight: 700;
+      cursor: pointer;
+      user-select: none;
+      border: 2px solid transparent;
+      transition: transform 0.1s;
+    }
+    .spot:hover { transform: scale(1.04); }
+    .spot .label { font-size: 0.7rem; opacity: 0.9; margin-top: 2px; font-weight: 500; }
+    .spot.free { background: #22c55e28; border-color: var(--free); color: #86efac; }
+    .spot.leaving { background: #f59e0b28; border-color: var(--leaving); color: #fcd34d; animation: pulse 1.4s infinite; }
+    .spot.reserved { background: #38bdf833; border-color: var(--reserved); color: #bae6fd; animation: pulse 1s infinite; }
+    .spot.occupied { background: #334155; border-color: #475569; color: #94a3b8; }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.65; }
+    }
+
+    /* ログ */
+    .log-box {
+      margin-top: 14px;
+      background: #020617;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.78rem;
+      color: #cbd5e1;
+      max-height: 150px;
+      overflow-y: auto;
+    }
+    .log-entry { padding: 2px 0; border-bottom: 1px dashed #1e293b; }
+    .road-banner {
+      text-align: center;
+      font-size: 0.75rem;
+      color: var(--muted);
+      background: #0f172a;
+      border: 1px dashed var(--border);
+      padding: 4px;
+      border-radius: 6px;
+      margin: 10px 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>二軒屋商店 黒崎市場 — 駐車場リアルタイム誘導システム</h1>
+        <div class="sub">看板俯瞰カメラ＋エリア横断AI解析（第1・第2・第3駐車場統合デモ）</div>
+      </div>
+      <div>
+        <span class="badge">LIVE 更新: <span id="lastUpdate">--:--:--</span></span>
+      </div>
+    </header>
+
+    <!-- エリア別サマリー -->
+    <div class="summary-grid" id="summaryGrid"></div>
+
+    <!-- 入場順 自動振り分けバー -->
+    <div class="control-bar">
+      <div class="guide-text" id="guideText">
+        「新規入庫車を検知」ボタンを押すと、入場順に最適な空き枠へ自動振り分け・仮押さえします。
+      </div>
+      <div class="btn-group">
+        <button onclick="assignNextCar()">+ 新規入庫車を検知（自動誘導）</button>
+        <button class="secondary" onclick="toggleAutoSim()" id="simBtn">自動シミュレーション開始</button>
+        <button class="danger" onclick="resetDemo()">状態リセット</button>
+      </div>
+    </div>
+
+    <!-- 凡例 -->
+    <div class="legend">
+      <div class="legend-item"><div class="dot" style="background: var(--free)"></div>空き（即入庫可）</div>
+      <div class="legend-item"><div class="dot" style="background: var(--leaving)"></div>出庫予兆（まもなく空く）</div>
+      <div class="legend-item"><div class="dot" style="background: var(--reserved)"></div>案内中（仮押さえ中）</div>
+      <div class="legend-item"><div class="dot" style="background: var(--occupied)"></div>満車</div>
+      <div style="margin-left:auto; font-size:0.78rem;">※各枠をクリックすると状態を手動切替できます</div>
+    </div>
+
+    <!-- 駐車場マップ -->
+    <div class="lots-grid">
+      <!-- メイン：第1駐車場 -->
+      <div class="lot-panel">
+        <div class="lot-header">
+          <h2>第1駐車場（店舗前メイン）</h2>
+          <span class="lot-meta">ポール看板・店舗屋上カメラ俯瞰</span>
+        </div>
+        <div class="spots" id="lot1"></div>
+      </div>
+
+      <!-- 道路向かい：第2・第3駐車場 -->
+      <div>
+        <div class="road-banner">▲▼ 公道（横断・右折待ち注意エリア） ▲▼</div>
+        <div class="lot-panel" style="margin-bottom: 12px;">
+          <div class="lot-header">
+            <h2>第2駐車場（道路向かい西）</h2>
+            <span class="lot-meta">独立LTEカメラノード / 徒歩1分</span>
+          </div>
+          <div class="spots" id="lot2"></div>
+        </div>
+        <div class="lot-panel">
+          <div class="lot-header">
+            <h2>第3駐車場（道路向かい東）</h2>
+            <span class="lot-meta">独立LTEカメラノード / 徒歩2分</span>
+          </div>
+          <div class="spots" id="lot3"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- イベントログ -->
+    <div class="log-box" id="logBox"></div>
+  </div>
+
+  <script>
+    // 状態定義: free, leaving, reserved, occupied
+    const STATE_LABEL = {
+      free: "空き",
+      leaving: "出庫中",
+      reserved: "案内中",
+      occupied: "満車"
+    };
+
+    const LOTS = [
+      { id: "lot1", name: "第1駐車場", count: 16, prefix: "A" },
+      { id: "lot2", name: "第2駐車場", count: 8,  prefix: "B" },
+      { id: "lot3", name: "第3駐車場", count: 8,  prefix: "C" }
+    ];
+
+    let spotsData = [];
+    let ticketSeq = 1;
+    let simTimer = null;
+
+    function nowStr() {
+      return new Date().toLocaleTimeString("ja-JP", { hour12: false });
+    }
+
+    function addLog(msg) {
+      const box = document.getElementById("logBox");
+      const div = document.createElement("div");
+      div.className = "log-entry";
+      div.textContent = `[${nowStr()}] ${msg}`;
+      box.prepend(div);
+      while (box.children.length > 30) box.removeChild(box.lastChild);
+    }
+
+    function initSpots() {
+      spotsData = [];
+      LOTS.forEach(lot => {
+        for (let i = 1; i <= lot.count; i++) {
+          const r = Math.random();
+          let state = "occupied";
+          if (r < 0.22) state = "free";
+          else if (r < 0.34) state = "leaving";
+          spotsData.push({
+            id: `${lot.prefix}-${String(i).padStart(2, "0")}`,
+            lotId: lot.id,
+            lotName: lot.name,
+            state,
+            reserveTimer: null
+          });
+        }
+      });
+      ticketSeq = 1;
+      document.getElementById("logBox").innerHTML = "";
+      addLog("システム起動：第1・第2・第3カメラノード接続完了");
+      render();
+    }
+
+    function render() {
+      document.getElementById("lastUpdate").textContent = nowStr();
+
+      // サマリー更新
+      const summaryGrid = document.getElementById("summaryGrid");
+      summaryGrid.innerHTML = "";
+      LOTS.forEach(lot => {
+        const list = spotsData.filter(s => s.lotId === lot.id);
+        const freeCount = list.filter(s => s.state === "free").length;
+        const leavingCount = list.filter(s => s.state === "leaving").length;
+        const statusCls = freeCount >= 2 ? "status-ok" : (freeCount === 1 || leavingCount > 0 ? "status-warn" : "status-full");
+
+        const card = document.createElement("div");
+        card.className = "card";
+        card.innerHTML = `
+          <div class="card-title"><span>${lot.name}</span><span>全${lot.count}枠</span></div>
+          <div class="card-num ${statusCls}">${freeCount} <span>台空き（出庫予兆 ${leavingCount}）</span></div>
+        `;
+        summaryGrid.appendChild(card);
+
+        // 枠グリッド描画
+        const container = document.getElementById(lot.id);
+        container.innerHTML = "";
+        list.forEach(s => {
+          const el = document.createElement("div");
+          el.className = `spot ${s.state}`;
+          el.innerHTML = `<div>${s.id}</div><div class="label">${STATE_LABEL[s.state]}</div>`;
+          el.onclick = () => cycleSpotState(s);
+          container.appendChild(el);
+        });
+      });
+    }
+
+    function cycleSpotState(spot) {
+      const order = ["free", "leaving", "reserved", "occupied"];
+      const next = order[(order.indexOf(spot.state) + 1) % order.length];
+      spot.state = next;
+      addLog(`手動更新：${spot.id}（${spot.lotName}）→ ${STATE_LABEL[next]}`);
+      render();
+    }
+
+    // 入場順に最適枠を自動割り当て＆仮押さえ
+    function assignNextCar() {
+      // 優先順位：第1の空き → 第2の空き → 第3の空き → 出庫予兆枠
+      let target = spotsData.find(s => s.lotId === "lot1" && s.state === "free")
+        || spotsData.find(s => s.lotId === "lot2" && s.state === "free")
+        || spotsData.find(s => s.lotId === "lot3" && s.state === "free")
+        || spotsData.find(s => s.state === "leaving");
+
+      const guide = document.getElementById("guideText");
+      if (!target) {
+        guide.innerHTML = `<span style="color:var(--alert)">【満車待機】</span> 全エリア満車です。出庫予兆が出次第、先頭車から順に割り当てます。`;
+        addLog(`入庫 #${ticketSeq++}：全エリア満車のため入口待機キューへ`);
+        return;
+      }
+
+      const ticket = ticketSeq++;
+      target.state = "reserved";
+      guide.innerHTML = `整理番号 <strong>#${ticket}</strong> の車両 → <span class="highlight">${target.lotName}（${target.id}番）</span> へ誘導（仮押さえ中）`;
+      addLog(`自動誘導：車両 #${ticket} を ${target.lotName} [${target.id}] へ割り当て（仮押さえ）`);
+      render();
+
+      // 8秒後に駐車完了（満車）へ遷移するデモ挙動
+      setTimeout(() => {
+        if (target.state === "reserved") {
+          target.state = "occupied";
+          addLog(`入庫確定：車両 #${ticket} が [${target.id}] へ駐車完了`);
+          render();
+        }
+      }, 8000);
+    }
+
+    function toggleAutoSim() {
+      const btn = document.getElementById("simBtn");
+      if (simTimer) {
+        clearInterval(simTimer);
+        simTimer = null;
+        btn.textContent = "自動シミュレーション開始";
+        addLog("自動シミュレーションを停止しました");
+        return;
+      }
+      btn.textContent = "自動シミュレーション停止";
+      addLog("自動シミュレーションを開始しました（年末年始ピーク想定）");
+      simTimer = setInterval(() => {
+        // ランダムで出庫予兆や空き発生
+        const occ = spotsData.filter(s => s.state === "occupied");
+        const leav = spotsData.filter(s => s.state === "leaving");
+        if (occ.length && Math.random() < 0.6) {
+          const s = occ[Math.floor(Math.random() * occ.length)];
+          s.state = "leaving";
+          addLog(`AI検知：${s.lotName} [${s.id}] に出庫予兆（ハザード/人接近）`);
+        } else if (leav.length) {
+          const s = leav[Math.floor(Math.random() * leav.length)];
+          s.state = "free";
+          addLog(`AI検知：${s.lotName} [${s.id}] が空き枠になりました`);
+        }
+        render();
+      }, 2500);
+    }
+
+    function resetDemo() {
+      if (simTimer) toggleAutoSim();
+      initSpots();
+    }
+
+    initSpots();
+  </script>
+</body>
+</html>
